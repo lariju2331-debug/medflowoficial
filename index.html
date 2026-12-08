@@ -48,13 +48,13 @@
   <script>
     window.addEventListener('error', function (event) {
       var root = document.getElementById('root');
-      if (root && (!root.innerHTML || root.innerHTML.indexOf('Iniciando MedFlow') !== -1)) {
+      if (root) {
         root.innerHTML =
           '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px;background:#020617;color:#f8fafc;">' +
           '<div style="max-width:460px;width:100%;background:#0f172a;border:1px solid #7f1d1d;border-radius:16px;padding:24px;">' +
           '<h2 style="margin:0 0 8px;color:#f87171;font-size:18px;">Erro ao carregar o MedFlow</h2>' +
           '<p style="margin:0 0 16px;color:#cbd5e1;font-size:13px;word-break:break-word;">' +
-          (event && event.message ? event.message : 'Falha ao carregar scripts externos.') +
+          (event && event.message ? event.message : 'Falha ao executar o script.') +
           '</p>' +
           '<button onclick="location.reload()" style="width:100%;background:#2563eb;color:#fff;border:none;border-radius:12px;padding:10px;font-weight:bold;cursor:pointer;">Recarregar</button>' +
           '</div></div>';
@@ -350,8 +350,7 @@
         'Pediatria'
       ];
 
-      // Árvore completa de filtros do Guia de Prescrições (sem contagens fixas)
-      var PRESCRIPTION_FILTER_TREE = [
+      var FILTER_TREE = [
         {
           id: 'PATOLOGIAS',
           label: 'PATOLOGIAS',
@@ -423,17 +422,11 @@
                 { id: 'Deficiência B12', label: 'Deficiência B12' },
                 { id: 'Deficiência Vit D', label: 'Deficiência Vit D' },
                 { id: 'DM2', label: 'DM2' },
-                { id: 'Obsidade', label: 'Obsidade' }
+                { id: 'Obesidade', label: 'Obesidade' }
               ]
             },
-            {
-              id: 'FÍGADO',
-              label: 'FÍGADO'
-            },
-            {
-              id: 'HEMATOLÓGICO',
-              label: 'HEMATOLÓGICO'
-            },
+            { id: 'FÍGADO', label: 'FÍGADO' },
+            { id: 'HEMATOLÓGICO', label: 'HEMATOLÓGICO' },
             {
               id: 'MÃO/PÉ',
               label: 'MÃO/PÉ',
@@ -466,10 +459,7 @@
                 { id: 'Zóster', label: 'Zóster' }
               ]
             },
-            {
-              id: 'TIREOIDE',
-              label: 'TIREOIDE'
-            },
+            { id: 'TIREOIDE', label: 'TIREOIDE' },
             {
               id: 'TÓRAX',
               label: 'TÓRAX',
@@ -515,18 +505,6 @@
         }
       ];
 
-      function flattenPrescriptionNodes(nodes, prefix) {
-        var out = [];
-        (nodes || []).forEach(function (n) {
-          var pathLabel = prefix ? (prefix + ' > ' + n.label) : n.label;
-          out.push({ id: n.id, label: pathLabel });
-          if (n.children && n.children.length) {
-            out = out.concat(flattenPrescriptionNodes(n.children, pathLabel));
-          }
-        });
-        return out;
-      }
-
       var PLATFORMS = [
         { id: 'UEPA', name: 'UEPA', subtitle: 'R1 Acesso Direto • PA', badge: 'ATIVO • MEDFLOW', color: '#10b981' },
         { id: 'INEP', name: 'INEP', subtitle: 'R1 Acesso Direto • Revalida', badge: 'ATIVO • MEDFOCO', color: '#ef4444' },
@@ -557,34 +535,36 @@
           .trim();
       }
 
-      function findPrescriptionNodeById(nodes, targetId) {
-        for (var i = 0; i < (nodes || []).length; i++) {
+      function findTreeNodeById(nodes, targetId) {
+        for (var i = 0; i < nodes.length; i++) {
           var n = nodes[i];
           if (n.id === targetId) return n;
-          if (n.children && n.children.length) {
-            var found = findPrescriptionNodeById(n.children, targetId);
+          if (Array.isArray(n.children) && n.children.length > 0) {
+            var found = findTreeNodeById(n.children, targetId);
             if (found) return found;
           }
         }
         return null;
       }
 
-      function collectDescendantIds(node) {
-        if (!node) return [];
-        var ids = [node.id];
-        (node.children || []).forEach(function (ch) {
-          ids = ids.concat(collectDescendantIds(ch));
+      function collectLeafIds(node) {
+        if (!node || !Array.isArray(node.children) || node.children.length === 0) {
+          return node ? [node.id] : [];
+        }
+        var out = [];
+        node.children.forEach(function (ch) {
+          out = out.concat(collectLeafIds(ch));
         });
-        return ids;
+        return out;
       }
 
-      function matchesLeafKeyword(card, keyword) {
-        var normFilter = normalizeFilterText(keyword);
+      function matchesSingleTerm(card, term) {
+        var normFilter = normalizeFilterText(term);
+        if (!normFilter) return true;
         var haystack = normalizeFilterText(
           (card.topic || '') + ' ' + (card.deckLabel || '') + ' ' + (card.front || '') + ' ' + (card.back || '')
         );
         if (haystack.indexOf(normFilter) !== -1) return true;
-
         if (normFilter === 'ABDOMEN' && (haystack.indexOf('ABDOME') !== -1 || haystack.indexOf('ABDOMINAL') !== -1)) return true;
         if (normFilter === 'ENDOCRINOLOGICO' && (haystack.indexOf('ENDOCRIN') !== -1 || haystack.indexOf('DIABET') !== -1 || haystack.indexOf('INSULIN') !== -1)) return true;
         if (normFilter === 'FIGADO' && (haystack.indexOf('HEPAT') !== -1 || haystack.indexOf('FIGADO') !== -1)) return true;
@@ -594,21 +574,32 @@
         if (normFilter === 'IOT' && (haystack.indexOf('INTUBAC') !== -1 || haystack.indexOf('VIA AEREA') !== -1 || haystack.indexOf('SEQUENCIA RAPIDA') !== -1)) return true;
         if (normFilter === 'SANGRAMENTO' && (haystack.indexOf('HEMORRAG') !== -1 || haystack.indexOf('SANGRAM') !== -1)) return true;
         if (normFilter === 'DESIDRATACAO' && (haystack.indexOf('HIDRATAC') !== -1 || haystack.indexOf('DESIDRAT') !== -1 || haystack.indexOf('TRO') !== -1)) return true;
-
         return false;
       }
 
       function matchesPrescriptionFilter(card, filterValue) {
         if (!filterValue || filterValue === 'Todos') return true;
-        var node = findPrescriptionNodeById(PRESCRIPTION_FILTER_TREE, filterValue);
-        if (node) {
-          var candidates = collectDescendantIds(node);
-          return candidates.some(function (cId) { return matchesLeafKeyword(card, cId); });
+        if (matchesSingleTerm(card, filterValue)) return true;
+        var node = findTreeNodeById(FILTER_TREE, filterValue);
+        if (node && Array.isArray(node.children) && node.children.length > 0) {
+          var leaves = collectLeafIds(node);
+          return leaves.some(function (lf) { return matchesSingleTerm(card, lf); });
         }
-        return matchesLeafKeyword(card, filterValue);
+        return false;
       }
 
-      // Limpa HTML básico e entidades comuns exportadas pelo Anki
+      function flattenTreeOptions(nodes, prefix) {
+        var acc = [];
+        nodes.forEach(function (n) {
+          var label = prefix ? (prefix + ' > ' + n.label) : n.label;
+          acc.push({ id: n.id, label: label });
+          if (Array.isArray(n.children) && n.children.length > 0) {
+            acc = acc.concat(flattenTreeOptions(n.children, label));
+          }
+        });
+        return acc;
+      }
+
       function cleanAnkiHtml(raw) {
         if (!raw) return '';
         var s = String(raw);
@@ -640,7 +631,6 @@
           .trim();
       }
 
-      // Lê notas exportadas do Anki (.txt) separadas por TAB, ponto e vírgula (;) ou |
       function parseAnkiNotesText(text, defaultDeckLabel) {
         var rawLines = String(text || '').split(/\r?\n/);
         var parsed = [];
@@ -649,7 +639,6 @@
           var line = rawLines[i];
           var trimmed = line.trim();
           if (!trimmed) continue;
-
           if (trimmed.charAt(0) === '#') continue;
 
           var parts = [];
@@ -757,6 +746,55 @@
           (user.user_metadata && user.user_metadata.username) ||
           (user.email ? user.email.split('@')[0] : 'usuario');
         return { id: user.id, username: username };
+      }
+
+      function PrescriptionTreeBranch(props) {
+        var node = props.node;
+        var depth = props.depth || 0;
+        var selectedTopic = props.selectedTopic;
+        var onSelectTopic = props.onSelectTopic;
+        var expandedMap = props.expandedMap;
+        var onToggleExpand = props.onToggleExpand;
+
+        var hasChildren = Array.isArray(node.children) && node.children.length > 0;
+        var isExpanded = !!(expandedMap && expandedMap[node.id]);
+        var isSelected = selectedTopic === node.id;
+
+        return e('div', { style: { paddingLeft: depth > 0 ? '12px' : '0px' }, className: 'space-y-0.5' },
+          e('div', {
+            className: 'flex items-center gap-1 rounded-lg px-2 py-1 text-xs transition-all ' +
+              (isSelected
+                ? 'bg-purple-600/25 text-purple-200 font-bold border border-purple-500/40'
+                : 'text-slate-300 hover:bg-slate-800/80')
+          },
+            hasChildren
+              ? e('button', {
+                  type: 'button',
+                  onClick: function (ev) { ev.stopPropagation(); onToggleExpand(node.id); },
+                  className: 'text-xs font-mono text-slate-400 hover:text-white w-4 h-5 flex items-center justify-center shrink-0',
+                  title: isExpanded ? 'Recolher' : 'Expandir'
+                }, isExpanded ? '−' : '+')
+              : e('span', { className: 'w-4 shrink-0 inline-block' }),
+            e('button', {
+              type: 'button',
+              onClick: function () { onSelectTopic(node.id); },
+              className: 'flex-1 text-left truncate ' + (depth === 0 ? 'font-extrabold uppercase tracking-wide' : 'font-medium')
+            }, node.label)
+          ),
+          (hasChildren && isExpanded) ? e('div', { className: 'space-y-0.5' },
+            node.children.map(function (ch) {
+              return e(PrescriptionTreeBranch, {
+                key: ch.id,
+                node: ch,
+                depth: depth + 1,
+                selectedTopic: selectedTopic,
+                onSelectTopic: onSelectTopic,
+                expandedMap: expandedMap,
+                onToggleExpand: onToggleExpand
+              });
+            })
+          ) : null
+        );
       }
 
       function App() {
@@ -1346,10 +1384,7 @@
                 } else {
                   setActiveTab('dashboard');
                 }
-              },
-              questionsCount: questions.length,
-              prescCount: prescriptionsFlashcards.length,
-              ankiCount: ankiFlashcards.length
+              }
             }) : null,
             activeTab === 'dashboard' ? e(DashboardView, {
               uepaQuestions: platformQuestions,
@@ -1463,53 +1498,6 @@
         );
       }
 
-      function PrescriptionTreeBranch(props) {
-        var node = props.node;
-        var depth = props.depth || 0;
-        var selectedTopic = props.selectedTopic;
-        var onSelectTopic = props.onSelectTopic;
-        var expandedMap = props.expandedMap;
-        var onToggleExpand = props.onToggleExpand;
-
-        var hasChildren = !!(node.children && node.children.length);
-        var isExpanded = expandedMap[node.id] !== undefined ? !!expandedMap[node.id] : (depth < 2);
-        var isSelected = selectedTopic === node.id;
-
-        return e('div', { className: depth > 0 ? 'ml-3 border-l border-slate-800 pl-2' : '' },
-          e('div', {
-            className: 'flex items-center justify-between gap-1 rounded-lg px-2 py-1 ' +
-              (isSelected ? 'bg-purple-600/25 text-purple-200 border border-purple-500/40' : 'hover:bg-slate-800/70 text-slate-300')
-          },
-            hasChildren ? e('button', {
-              type: 'button',
-              onClick: function (ev) { ev.stopPropagation(); onToggleExpand(node.id); },
-              className: 'text-xs font-mono text-slate-400 hover:text-white px-1 py-0.5 shrink-0',
-              title: isExpanded ? 'Recolher' : 'Expandir'
-            }, isExpanded ? '−' : '+') : e('span', { className: 'w-4 shrink-0' }),
-            e('button', {
-              type: 'button',
-              onClick: function () { onSelectTopic(node.id); },
-              className: 'flex-1 text-left text-xs py-0.5 truncate ' +
-                (depth === 0 ? 'font-extrabold uppercase tracking-wide' : (hasChildren ? 'font-semibold' : 'font-normal'))
-            }, node.label)
-          ),
-
-          (hasChildren && isExpanded) ? e('div', { className: 'mt-0.5 space-y-0.5' },
-            node.children.map(function (ch) {
-              return e(PrescriptionTreeBranch, {
-                key: ch.id,
-                node: ch,
-                depth: depth + 1,
-                selectedTopic: selectedTopic,
-                onSelectTopic: onSelectTopic,
-                expandedMap: expandedMap,
-                onToggleExpand: onToggleExpand
-              });
-            })
-          ) : null
-        );
-      }
-
       function FlashcardsDeckView(props) {
         var cards = props.cards || [];
         var title = props.title;
@@ -1523,9 +1511,6 @@
           'ABDÔMEN': true,
           'CABEÇA': true,
           'SISTEMA NERVOSO': true,
-          'COLUNA': true,
-          'ENDOCRINOLÓGICO': true,
-          'MÃO/PÉ': true,
           'PELE': true,
           'Dermatites': true,
           'TÓRAX': true,
@@ -1551,8 +1536,8 @@
           return ['Todos'].concat(list.sort());
         }, [cards]);
 
-        var flatPrescriptionOptions = useMemo(function () {
-          return flattenPrescriptionNodes(PRESCRIPTION_FILTER_TREE, '');
+        var prescriptionDropdownOptions = useMemo(function () {
+          return [{ id: 'Todos', label: 'Todos' }].concat(flattenTreeOptions(FILTER_TREE, ''));
         }, []);
 
         var filteredCards = useMemo(function () {
@@ -1575,8 +1560,7 @@
         function toggleExpandNode(nodeId) {
           setExpandedMap(function (prev) {
             var next = Object.assign({}, prev);
-            var currentVal = next[nodeId] !== undefined ? !!next[nodeId] : true;
-            next[nodeId] = !currentVal;
+            next[nodeId] = !next[nodeId];
             return next;
           });
         }
@@ -1604,7 +1588,8 @@
             e('div', null,
               e('h2', { className: 'text-lg sm:text-xl font-bold text-white' }, title),
               e('p', { className: 'text-xs text-slate-400' },
-                selectedTopic !== 'Todos' ? ('Filtro: ' + selectedTopic) : 'Todos os temas'
+                filteredCards.length + ' cartão(ões) exibido(s)' +
+                (selectedTopic !== 'Todos' ? (' · Filtro: ' + selectedTopic) : '')
               )
             ),
             e('div', { className: 'flex items-center gap-2' },
@@ -1615,28 +1600,26 @@
                 className: 'bg-slate-800 border border-slate-700 text-slate-100 text-xs sm:text-sm rounded-xl px-3 py-2 outline-none max-w-full'
               },
                 isPrescriptionGuide
-                  ? [e('option', { key: 'Todos', value: 'Todos' }, 'Todos')].concat(
-                      flatPrescriptionOptions.map(function (opt) {
-                        return e('option', { key: opt.label, value: opt.id }, opt.label);
-                      })
-                    )
+                  ? prescriptionDropdownOptions.map(function (opt) {
+                      return e('option', { key: opt.label, value: opt.id }, opt.label);
+                    })
                   : topicsList.map(function (t) { return e('option', { key: t, value: t }, t); })
               )
             )
           ),
 
           e('div', { className: isPrescriptionGuide ? 'grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start' : 'max-w-3xl mx-auto' },
-            isPrescriptionGuide ? e('aside', { className: 'lg:col-span-4 bg-slate-900 border border-slate-800 rounded-2xl p-3.5 space-y-1.5 max-h-[620px] overflow-y-auto' },
+            isPrescriptionGuide ? e('aside', { className: 'lg:col-span-4 bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-1.5 max-h-[75vh] overflow-y-auto' },
               e('button', {
                 type: 'button',
                 onClick: function () { setSelectedTopic('Todos'); },
-                className: 'w-full text-left px-3 py-2 rounded-xl text-xs font-bold transition-all ' +
+                className: 'w-full text-left px-3 py-2 rounded-xl text-xs font-bold transition-all mb-1 ' +
                   (selectedTopic === 'Todos'
                     ? 'bg-purple-600/25 text-purple-300 border border-purple-500/40'
                     : 'text-slate-300 hover:bg-slate-800')
               }, 'TODOS'),
 
-              PRESCRIPTION_FILTER_TREE.map(function (grp) {
+              FILTER_TREE.map(function (grp) {
                 return e(PrescriptionTreeBranch, {
                   key: grp.id,
                   node: grp,
@@ -2061,4 +2044,1106 @@
 
           selectedReviewDetail ? e('div', {
             className: 'fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6',
-            onClick: function () { set
+            onClick: function () { setSelectedReviewDetail(null); }
+          },
+            e('div', {
+              className: 'bg-slate-900 border border-slate-700 rounded-2xl max-w-2xl w-full max-h-[88vh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-5',
+              onClick: function (ev) { ev.stopPropagation(); }
+            },
+              e('div', { className: 'flex items-start justify-between gap-3 border-b border-slate-800 pb-3.5' },
+                e('div', { className: 'flex flex-wrap items-center gap-2' },
+                  e('span', { className: 'text-xs font-bold px-2.5 py-1 rounded-lg bg-slate-950 text-cyan-300 border border-slate-800' },
+                    selectedReviewDetail.dateLabel
+                  ),
+                  e('span', {
+                    className: 'text-xs font-bold px-2.5 py-1 rounded-lg text-white',
+                    style: { backgroundColor: getAreaColor(selectedReviewDetail.area) }
+                  }, selectedReviewDetail.area),
+                  e('span', { className: 'text-xs text-slate-400 font-medium' }, selectedReviewDetail.subtheme)
+                ),
+                e('button', {
+                  type: 'button',
+                  onClick: function () { setSelectedReviewDetail(null); },
+                  className: 'p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 shrink-0',
+                  'aria-label': 'Fechar'
+                }, e(XIcon, { className: 'w-4 h-4' }))
+              ),
+              e('div', { className: 'bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-1.5' },
+                e('h5', { className: 'text-xs font-bold uppercase tracking-wider text-emerald-400' }, 'Texto Completo da Revisão'),
+                e('p', { className: 'text-sm text-slate-100 leading-relaxed' }, selectedReviewDetail.fullReview)
+              ),
+              e('div', { className: 'bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-4' },
+                e('div', null,
+                  e('h5', { className: 'text-xs font-bold uppercase tracking-wider text-rose-400 mb-1.5' }, 'Questão Errada'),
+                  e('p', { className: 'text-sm text-slate-100 leading-relaxed whitespace-pre-line' }, selectedReviewDetail.questionText)
+                ),
+                e('div', { className: 'space-y-2 pt-2 border-t border-slate-800/80' },
+                  selectedReviewDetail.options.map(function (opt) {
+                    var isCorrect = opt.id === selectedReviewDetail.correctOptionId;
+                    var isPickedWrong = opt.id === selectedReviewDetail.selectedOptionId && !isCorrect;
+                    var optStyle = 'bg-slate-900/70 border-slate-800 text-slate-300';
+                    if (isCorrect) optStyle = 'bg-emerald-950/50 border-emerald-500/70 text-emerald-200';
+                    else if (isPickedWrong) optStyle = 'bg-red-950/50 border-red-500/70 text-red-200';
+
+                    return e('div', {
+                      key: opt.id,
+                      className: 'p-3 rounded-xl border text-xs sm:text-sm flex items-start gap-2.5 ' + optStyle
+                    },
+                      e('span', { className: 'font-bold shrink-0' }, opt.id + ')'),
+                      e('span', { className: 'flex-1' }, opt.text),
+                      isCorrect ? e('span', { className: 'text-[11px] font-bold text-emerald-400 shrink-0' }, 'Correta') : null,
+                      isPickedWrong ? e('span', { className: 'text-[11px] font-bold text-red-400 shrink-0' }, 'Sua escolha') : null
+                    );
+                  })
+                )
+              )
+            )
+          ) : null
+        );
+      }
+
+      function ReviewedTopicsView(props) {
+        var uepaQuestions = props.uepaQuestions;
+        var simQuestions = props.simQuestions;
+        var progress = props.progress;
+        var reviewStates = props.reviewStates;
+        var onReopenTopic = props.onReopenTopic;
+
+        var sArea = useState('Todas'); var selectedArea = sArea[0]; var setSelectedArea = sArea[1];
+        var sDetail = useState(null); var selectedDetail = sDetail[0]; var setSelectedDetail = sDetail[1];
+
+        var completedItems = useMemo(function () {
+          var all = uepaQuestions.concat(simQuestions);
+          var list = [];
+          all.forEach(function (q) {
+            var st = reviewStates && reviewStates[q.id];
+            if (!st || st.stage !== 'completed') return;
+            if (selectedArea !== 'Todas' && q.area !== selectedArea) return;
+            var correctOpt = q.options.find(function (o) { return o.isCorrect; });
+            list.push({
+              questionId: q.id,
+              area: q.area || 'Geral',
+              subtheme: q.subtheme || 'Geral',
+              summary: buildSummaryWithoutReviewWord(q, correctOpt),
+              fullReview: buildFullReviewText(q, correctOpt),
+              questionText: q.text || '',
+              options: Array.isArray(q.options) ? q.options : [],
+              selectedOptionId: progress[q.id] || null,
+              correctOptionId: (correctOpt && correctOpt.id) || null,
+              completedDateLabel: st.completedAt ? formatShortDate(new Date(st.completedAt)) : 'Concluído'
+            });
+          });
+          return list;
+        }, [uepaQuestions, simQuestions, progress, reviewStates, selectedArea]);
+
+        return e('div', { className: 'space-y-4 sm:space-y-6' },
+          e('div', { className: 'bg-slate-900 p-4 sm:p-6 rounded-2xl border border-slate-800 shadow-xl' },
+            e('div', { className: 'flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6' },
+              e('div', null,
+                e('h2', { className: 'text-xl sm:text-2xl font-bold text-white flex items-center gap-2' },
+                  e(CheckCircle, { className: 'w-6 h-6 text-emerald-400 shrink-0' }),
+                  'Temas Revisados'
+                ),
+                e('p', { className: 'text-slate-400 text-xs sm:text-sm mt-1' },
+                  'Temas concluídos com aproveitamento ≥ 70% na revisão semanal.'
+                )
+              ),
+              e('div', { className: 'flex items-center space-x-2' },
+                e('span', { className: 'text-xs text-slate-400 font-medium shrink-0' }, 'Área:'),
+                e('select', {
+                  value: selectedArea,
+                  onChange: function (ev) { setSelectedArea(ev.target.value); },
+                  className: 'px-3 sm:px-4 py-2 border border-slate-700 rounded-xl text-xs sm:text-sm bg-slate-800 text-slate-200 outline-none'
+                },
+                  [e('option', { key: 'Todas', value: 'Todas' }, 'Todas as Grandes Áreas')].concat(
+                    AREAS.map(function (a) { return e('option', { key: a, value: a }, a); })
+                  )
+                )
+              )
+            ),
+
+            completedItems.length > 0
+              ? e('div', { className: 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4' },
+                  completedItems.map(function (item) {
+                    return e('div', {
+                      key: item.questionId,
+                      className: 'p-4 rounded-xl border bg-emerald-950/40 border-emerald-600/50 text-slate-100 flex flex-col justify-between min-h-[160px]'
+                    },
+                      e('div', null,
+                        e('div', { className: 'flex items-center justify-between gap-2 mb-2' },
+                          e('span', { className: 'text-xs font-bold px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300' },
+                            'Concluído · ' + item.completedDateLabel
+                          ),
+                          e('span', {
+                            className: 'text-[11px] font-bold px-2 py-0.5 rounded-md text-white truncate max-w-[135px]',
+                            style: { backgroundColor: getAreaColor(item.area) }
+                          }, item.area)
+                        ),
+                        e('p', { className: 'text-xs sm:text-sm font-medium leading-relaxed text-emerald-100' }, item.summary)
+                      ),
+                      e('div', { className: 'flex items-center justify-between mt-3 pt-2 gap-2' },
+                        e('button', {
+                          type: 'button',
+                          onClick: function () { setSelectedDetail(item); },
+                          className: 'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-blue-300 border border-slate-700'
+                        },
+                          e(BookOpenTextIcon, { className: 'w-3.5 h-3.5 shrink-0' }),
+                          e('span', null, 'Leia mais')
+                        ),
+                        e('button', {
+                          type: 'button',
+                          onClick: function () { onReopenTopic(item.questionId); },
+                          className: 'px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700',
+                          title: 'Devolver para Revisão Espaçada (+7d)'
+                        }, 'Reabrir')
+                      )
+                    );
+                  })
+                )
+              : e('div', { className: 'bg-slate-950 border border-slate-800 rounded-xl p-8 text-center text-xs sm:text-sm text-slate-400' },
+                  'Nenhum tema concluído ainda. Ao positivar uma revisão semanal (≥ 70% de acerto), o tema aparecerá aqui.'
+                )
+          ),
+
+          selectedDetail ? e('div', {
+            className: 'fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6',
+            onClick: function () { setSelectedDetail(null); }
+          },
+            e('div', {
+              className: 'bg-slate-900 border border-slate-700 rounded-2xl max-w-2xl w-full max-h-[88vh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-5',
+              onClick: function (ev) { ev.stopPropagation(); }
+            },
+              e('div', { className: 'flex items-start justify-between gap-3 border-b border-slate-800 pb-3.5' },
+                e('div', { className: 'flex flex-wrap items-center gap-2' },
+                  e('span', { className: 'text-xs font-bold px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300' },
+                    'Tema Concluído'
+                  ),
+                  e('span', {
+                    className: 'text-xs font-bold px-2.5 py-1 rounded-lg text-white',
+                    style: { backgroundColor: getAreaColor(selectedDetail.area) }
+                  }, selectedDetail.area),
+                  e('span', { className: 'text-xs text-slate-400 font-medium' }, selectedDetail.subtheme)
+                ),
+                e('button', {
+                  type: 'button',
+                  onClick: function () { setSelectedDetail(null); },
+                  className: 'p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 shrink-0'
+                }, e(XIcon, { className: 'w-4 h-4' }))
+              ),
+              e('div', { className: 'bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-1.5' },
+                e('h5', { className: 'text-xs font-bold uppercase tracking-wider text-emerald-400' }, 'Texto Completo da Revisão'),
+                e('p', { className: 'text-sm text-slate-100 leading-relaxed' }, selectedDetail.fullReview)
+              ),
+              e('div', { className: 'bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-4' },
+                e('div', null,
+                  e('h5', { className: 'text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5' }, 'Questão Revisada'),
+                  e('p', { className: 'text-sm text-slate-100 leading-relaxed whitespace-pre-line' }, selectedDetail.questionText)
+                ),
+                e('div', { className: 'space-y-2 pt-2 border-t border-slate-800/80' },
+                  selectedDetail.options.map(function (opt) {
+                    var isCorrect = opt.id === selectedDetail.correctOptionId;
+                    var optStyle = isCorrect
+                      ? 'bg-emerald-950/50 border-emerald-500/70 text-emerald-200'
+                      : 'bg-slate-900/70 border-slate-800 text-slate-300';
+                    return e('div', {
+                      key: opt.id,
+                      className: 'p-3 rounded-xl border text-xs sm:text-sm flex items-start gap-2.5 ' + optStyle
+                    },
+                      e('span', { className: 'font-bold shrink-0' }, opt.id + ')'),
+                      e('span', { className: 'flex-1' }, opt.text),
+                      isCorrect ? e('span', { className: 'text-[11px] font-bold text-emerald-400 shrink-0' }, 'Correta') : null
+                    );
+                  })
+                )
+              )
+            )
+          ) : null
+        );
+      }
+
+      function CaraDaProvaView(props) {
+        var questions = props.questions;
+        var sGroup = useState('Todas'); var selectedExamGroup = sGroup[0]; var setSelectedExamGroup = sGroup[1];
+        var sArea = useState('Todas'); var selectedArea = sArea[0]; var setSelectedArea = sArea[1];
+
+        var groupsList = useMemo(function () {
+          var seen = {};
+          var list = [];
+          questions.forEach(function (q) {
+            if (q.groupLabel && !seen[q.groupLabel]) {
+              seen[q.groupLabel] = true;
+              list.push(q.groupLabel);
+            }
+          });
+          return ['Todas'].concat(list.sort());
+        }, [questions]);
+
+        var chartData = useMemo(function () {
+          var filtered = questions.filter(function (q) { return q.exam === 'UEPA' && !q.isAnnulled; });
+          if (selectedExamGroup !== 'Todas') {
+            filtered = filtered.filter(function (q) {
+              return (q.year && q.year.toString() === selectedExamGroup) || q.groupLabel === selectedExamGroup;
+            });
+          }
+          if (selectedArea !== 'Todas') {
+            filtered = filtered.filter(function (q) { return q.area === selectedArea; });
+          }
+
+          var totalCount = filtered.length;
+          if (totalCount === 0) return [];
+
+          var subthemeMap = {};
+          filtered.forEach(function (q) {
+            var st = q.subtheme || 'Geral';
+            if (!subthemeMap[st]) subthemeMap[st] = { count: 0, area: q.area };
+            subthemeMap[st].count += 1;
+          });
+
+          var palette = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4', '#f97316', '#6366f1', '#14b8a6', '#eab308'];
+
+          return Object.keys(subthemeMap)
+            .map(function (name, idx) {
+              var data = subthemeMap[name];
+              return {
+                name: name,
+                count: data.count,
+                area: data.area,
+                percentage: Number(((data.count / totalCount) * 100).toFixed(1)),
+                color: selectedArea !== 'Todas' ? getAreaColor(selectedArea) : (AREA_COLORS[data.area] || palette[idx % palette.length])
+              };
+            })
+            .sort(function (a, b) { return b.count - a.count; })
+            .slice(0, 10);
+        }, [questions, selectedExamGroup, selectedArea]);
+
+        return e('div', { className: 'space-y-4 sm:space-y-6' },
+          e('div', { className: 'bg-slate-900 p-4 sm:p-6 rounded-2xl border border-slate-800 shadow-xl' },
+            e('div', { className: 'flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-6' },
+              e('div', null,
+                e('h2', { className: 'text-xl sm:text-2xl font-bold text-white flex items-center' },
+                  e(BarChart3, { className: 'w-6 h-6 mr-2 text-blue-400 shrink-0' }),
+                  ' A Cara da Prova (Incidência de Subtemas)'
+                ),
+                e('p', { className: 'text-slate-400 text-xs sm:text-sm mt-1' },
+                  'Análise percentual baseada exclusivamente nas provas oficiais da UEPA cadastradas no banco base.'
+                )
+              ),
+              e('div', { className: 'flex flex-col sm:flex-row gap-3 sm:gap-4 w-full lg:w-auto' },
+                e('div', { className: 'flex items-center space-x-2 flex-1 sm:flex-initial' },
+                  e('span', { className: 'text-xs text-slate-400 font-medium shrink-0' }, 'Ano:'),
+                  e('select', {
+                    value: selectedExamGroup,
+                    onChange: function (ev) { setSelectedExamGroup(ev.target.value); },
+                    className: 'w-full px-3 sm:px-4 py-2 border border-slate-700 rounded-xl text-xs sm:text-sm bg-slate-800 text-slate-200 outline-none'
+                  }, groupsList.map(function (g) { return e('option', { key: g, value: g }, g); }))
+                ),
+                e('div', { className: 'flex items-center space-x-2 flex-1 sm:flex-initial' },
+                  e('span', { className: 'text-xs text-slate-400 font-medium shrink-0' }, 'Área:'),
+                  e('select', {
+                    value: selectedArea,
+                    onChange: function (ev) { setSelectedArea(ev.target.value); },
+                    className: 'w-full px-3 sm:px-4 py-2 border border-slate-700 rounded-xl text-xs sm:text-sm bg-slate-800 text-slate-200 outline-none'
+                  },
+                    [e('option', { key: 'Todas', value: 'Todas' }, 'Todas as Grandes Áreas')].concat(
+                      AREAS.map(function (a) { return e('option', { key: a, value: a }, a); })
+                    )
+                  )
+                )
+              )
+            ),
+
+            chartData.length > 0 ? e('div', { className: 'grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-center mt-6 pt-6 border-t border-slate-800' },
+              e('div', { className: 'lg:col-span-6 h-[300px] sm:h-[420px] w-full flex items-center justify-center' },
+                e(ResponsiveContainer, { width: '100%', height: '100%' },
+                  e(PieChart, null,
+                    e(Pie, {
+                      data: chartData,
+                      cx: '50%',
+                      cy: '50%',
+                      outerRadius: 110,
+                      innerRadius: 40,
+                      paddingAngle: 3,
+                      dataKey: 'count',
+                      label: function (d) { return d.percentage + '%'; }
+                    }, chartData.map(function (entry, index) {
+                      return e(Cell, { key: 'cell-' + index, fill: entry.color, stroke: '#0f172a', strokeWidth: 2 });
+                    })),
+                    e(RechartsTooltip, {
+                      contentStyle: { backgroundColor: '#1e293b', borderRadius: '12px', border: 'none', color: '#fff' },
+                      formatter: function (_v, _n, item) {
+                        return [item.payload.count + ' questão(ões) (' + item.payload.percentage + '%)', item.payload.name];
+                      }
+                    })
+                  )
+                )
+              ),
+              e('div', { className: 'lg:col-span-6 space-y-2.5 sm:space-y-3 max-h-[420px] overflow-y-auto pr-1 sm:pr-2 no-scrollbar' },
+                e('h4', { className: 'text-xs sm:text-sm font-bold text-slate-400 uppercase tracking-wider mb-3' },
+                  'Ranking de Assuntos Mais Cobrados'
+                ),
+                chartData.map(function (item, idx) {
+                  return e('div', {
+                    key: idx,
+                    className: 'flex items-center justify-between p-3 sm:p-3.5 bg-slate-950 rounded-xl border border-slate-800 hover:border-slate-700 transition-all'
+                  },
+                    e('div', { className: 'flex items-center space-x-3 mr-2 sm:mr-3' },
+                      e('div', { className: 'w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full shrink-0 shadow-sm', style: { backgroundColor: item.color } }),
+                      e('div', null,
+                        e('span', { className: 'text-xs sm:text-sm font-semibold text-white block' }, item.name),
+                        e('span', { className: 'text-[11px] sm:text-xs text-slate-400' }, item.area)
+                      )
+                    ),
+                    e('div', { className: 'text-right shrink-0' },
+                      e('span', { className: 'text-sm sm:text-base font-bold text-blue-400' }, item.percentage + '%'),
+                      e('span', { className: 'text-[11px] sm:text-xs text-slate-500 block' }, '(' + item.count + ' qts)')
+                    )
+                  );
+                })
+              )
+            ) : e('div', { className: 'py-16 sm:py-24 px-4 text-center text-slate-500 bg-slate-950 rounded-2xl border border-slate-800 mt-4 text-sm' },
+              'Nenhuma prova da UEPA cadastrada para os filtros selecionados. Vá até a aba "Importar" para enviar os dados base.'
+            )
+          )
+        );
+      }
+
+      function ExamsView(props) {
+        var questions = props.questions;
+        var progress = props.progress;
+        var setProgress = props.setProgress;
+        var onResetQuestion = props.onResetQuestion;
+        var notes = props.notes;
+        var setNotes = props.setNotes;
+        var titlePrefix = props.titlePrefix;
+        var isUepaView = props.isUepaView;
+
+        var sGrp = useState('Todos'); var selectedGroup = sGrp[0]; var setSelectedGroup = sGrp[1];
+        var sArea = useState('Todas'); var selectedArea = sArea[0]; var setSelectedArea = sArea[1];
+        var sIdx = useState(0); var currentIndex = sIdx[0]; var setCurrentIndex = sIdx[1];
+        var sTmp = useState(null); var tempOptionId = sTmp[0]; var setTempOptionId = sTmp[1];
+        var sElim = useState({}); var eliminated = sElim[0]; var setEliminated = sElim[1];
+        var sAi = useState(''); var aiExplanation = sAi[0]; var setAiExplanation = sAi[1];
+        var sAiLoad = useState(false); var aiLoading = sAiLoad[0]; var setAiLoading = sAiLoad[1];
+        var sNote = useState(''); var noteText = sNote[0]; var setNoteText = sNote[1];
+
+        var groupsList = useMemo(function () {
+          var seen = {};
+          var list = [];
+          questions.forEach(function (q) {
+            if (q.groupLabel && !seen[q.groupLabel]) {
+              seen[q.groupLabel] = true;
+              list.push(q.groupLabel);
+            }
+          });
+          return ['Todos'].concat(list.sort());
+        }, [questions]);
+
+        useEffect(function () {
+          if (isUepaView && selectedGroup === 'Todos' && groupsList.length > 1) {
+            setSelectedGroup(groupsList[1]);
+          }
+        }, [isUepaView, groupsList, selectedGroup]);
+
+        var currentQuestions = useMemo(function () {
+          var filtered = questions;
+          if (selectedGroup !== 'Todos') filtered = filtered.filter(function (q) { return q.groupLabel === selectedGroup; });
+          if (selectedArea !== 'Todas') filtered = filtered.filter(function (q) { return q.area === selectedArea; });
+          return filtered;
+        }, [questions, selectedGroup, selectedArea]);
+
+        var currentQ = currentQuestions[currentIndex];
+
+        useEffect(function () {
+          setTempOptionId(null);
+          setEliminated({});
+          setAiExplanation('');
+          if (currentQ) setNoteText(notes[currentQ.id] || '');
+        }, [currentIndex, currentQ, notes]);
+
+        if (!questions.length) {
+          return e('div', { className: 'text-center py-16 sm:py-20 px-4 bg-slate-900 rounded-2xl border border-slate-800' },
+            e(BookOpen, { className: 'w-14 h-14 sm:w-16 sm:h-16 text-slate-600 mx-auto mb-4' }),
+            e('h2', { className: 'text-lg sm:text-xl font-bold text-slate-300' }, 'Nenhum item disponível no banco base'),
+            e('p', { className: 'text-slate-500 mt-2 text-xs sm:text-sm' },
+              'Vá até a aba "Importar" para cadastrar as questões que aparecerão para todos os usuários.'
+            )
+          );
+        }
+
+        if (!currentQ && currentQuestions.length === 0) {
+          return e('div', { className: 'text-center py-16 sm:py-20 px-4 bg-slate-900 rounded-2xl border border-slate-800' },
+            e('h2', { className: 'text-lg sm:text-xl font-bold text-slate-300' }, 'Nenhuma questão para este filtro'),
+            e('button', {
+              onClick: function () { setSelectedGroup('Todos'); setSelectedArea('Todas'); },
+              className: 'mt-4 text-blue-400 text-sm font-medium'
+            }, 'Limpar Filtros')
+          );
+        }
+
+        if (!currentQ) return null;
+
+        var isConfirmed = !!progress[currentQ.id];
+        var confirmedOptionId = progress[currentQ.id];
+
+        function handleConfirm() {
+          if (tempOptionId) {
+            var next = Object.assign({}, progress);
+            next[currentQ.id] = tempOptionId;
+            setProgress(next);
+          }
+        }
+
+        function handleRedoQuestion() {
+          if (typeof onResetQuestion === 'function') {
+            onResetQuestion(currentQ.id);
+          }
+          setTempOptionId(null);
+          setEliminated({});
+          setAiExplanation('');
+        }
+
+        function toggleEliminate(ev, optId) {
+          ev.stopPropagation();
+          setEliminated(function (prev) {
+            var next = Object.assign({}, prev);
+            next[optId] = !next[optId];
+            return next;
+          });
+        }
+
+        function jumpIndex(amount) {
+          var newIndex = currentIndex + amount;
+          if (newIndex < 0) newIndex = 0;
+          if (newIndex >= currentQuestions.length) newIndex = currentQuestions.length - 1;
+          setCurrentIndex(newIndex);
+        }
+
+        function saveNote() {
+          var next = Object.assign({}, notes);
+          next[currentQ.id] = noteText;
+          setNotes(next);
+        }
+
+        function getAIExplanation() {
+          if (!supabaseClient) {
+            setAiExplanation('Cliente Supabase não inicializado.');
+            return;
+          }
+
+          setAiLoading(true);
+          setAiExplanation('');
+          var correctOpt = currentQ.options.find(function (o) { return o.isCorrect; });
+          var chosenOpt = currentQ.options.find(function (o) { return o.id === confirmedOptionId; });
+
+          supabaseClient.functions.invoke('explicar-questao', {
+            body: {
+              area: currentQ.area,
+              subtheme: currentQ.subtheme,
+              text: currentQ.text,
+              options: currentQ.options.map(function (o) { return { id: o.id, text: o.text }; }),
+              correctOption: correctOpt ? correctOpt.id : 'Anulada',
+              chosenOption: chosenOpt ? chosenOpt.id : 'Não informada'
+            }
+          }).then(function (res) {
+            if (res.error) {
+              setAiExplanation('Erro ao consultar a explicação global: ' + res.error.message);
+              return;
+            }
+            var payload = res.data || {};
+            if (payload.error) {
+              setAiExplanation('Erro na função Gemini: ' + payload.error);
+              return;
+            }
+            setAiExplanation(payload.explanation || 'Nenhuma explicação retornada.');
+          }).catch(function (err) {
+            setAiExplanation('Erro de conexão com o serviço de IA: ' + (err && err.message ? err.message : 'Tente novamente.'));
+          }).finally(function () {
+            setAiLoading(false);
+          });
+        }
+
+        var confirmedOptObj = currentQ.options.find(function (o) { return o.id === confirmedOptionId; });
+
+        return e('div', { className: 'max-w-4xl mx-auto' },
+          e('div', { className: 'bg-slate-900 p-3 sm:p-4 rounded-t-2xl border border-slate-800 border-b-0 flex flex-col md:flex-row justify-between items-stretch md:items-center gap-3 sm:gap-4' },
+            e('div', { className: 'flex flex-col sm:flex-row gap-2.5 sm:gap-3 w-full md:w-auto' },
+              e('select', {
+                value: selectedGroup,
+                onChange: function (ev) { setSelectedGroup(ev.target.value); setCurrentIndex(0); },
+                className: 'w-full sm:w-auto px-3 sm:px-4 py-2.5 border border-slate-700 rounded-xl text-xs sm:text-sm font-medium bg-slate-800 text-slate-200 outline-none'
+              },
+                [e('option', { key: 'Todos', value: 'Todos' }, 'Todas as Provas')].concat(
+                  groupsList.filter(function (g) { return g !== 'Todos'; }).map(function (g) {
+                    return e('option', { key: g, value: g }, titlePrefix + ': ' + g);
+                  })
+                )
+              ),
+              e('select', {
+                value: selectedArea,
+                onChange: function (ev) { setSelectedArea(ev.target.value); setCurrentIndex(0); },
+                className: 'w-full sm:w-auto px-3 sm:px-4 py-2.5 border border-slate-700 rounded-xl text-xs sm:text-sm font-medium bg-slate-800 text-slate-200 outline-none'
+              },
+                [e('option', { key: 'Todas', value: 'Todas' }, 'Todas as Áreas')].concat(
+                  AREAS.map(function (a) { return e('option', { key: a, value: a }, a); })
+                )
+              )
+            ),
+            e('div', { className: 'flex flex-wrap items-center justify-between sm:justify-center gap-1.5 sm:space-x-2 bg-slate-800 p-1.5 rounded-xl border border-slate-700' },
+              e('button', {
+                onClick: function () { jumpIndex(-10); },
+                disabled: currentIndex === 0,
+                className: 'px-2.5 sm:px-3 py-1.5 min-h-[36px] hover:bg-slate-700 rounded-lg text-slate-300 font-bold text-xs sm:text-sm disabled:opacity-30',
+                title: 'Voltar 10 questões'
+              }, '<<'),
+              e('button', {
+                onClick: function () { jumpIndex(-1); },
+                disabled: currentIndex === 0,
+                className: 'px-2.5 sm:px-3 py-1.5 min-h-[36px] hover:bg-slate-700 rounded-lg text-slate-200 font-bold text-xs sm:text-sm disabled:opacity-30',
+                title: 'Voltar 1 questão'
+              }, '<'),
+              e('span', { className: 'px-2 sm:px-3 font-semibold text-xs sm:text-sm text-slate-200 whitespace-nowrap' },
+                (currentIndex + 1) + ' / ' + currentQuestions.length
+              ),
+              e('button', {
+                onClick: function () { jumpIndex(1); },
+                disabled: currentIndex === currentQuestions.length - 1,
+                className: 'px-2.5 sm:px-3 py-1.5 min-h-[36px] hover:bg-slate-700 rounded-lg text-slate-200 font-bold text-xs sm:text-sm disabled:opacity-30',
+                title: 'Avançar 1 questão'
+              }, '>'),
+              e('button', {
+                onClick: function () { jumpIndex(10); },
+                disabled: currentIndex === currentQuestions.length - 1,
+                className: 'px-2.5 sm:px-3 py-1.5 min-h-[36px] hover:bg-slate-700 rounded-lg text-slate-300 font-bold text-xs sm:text-sm disabled:opacity-30',
+                title: 'Avançar 10 questões'
+              }, '>>'),
+              e('button', {
+                type: 'button',
+                onClick: handleRedoQuestion,
+                className: 'inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] bg-slate-900 hover:bg-amber-500/20 text-amber-300 border border-amber-500/40 rounded-lg font-semibold text-xs transition-all',
+                title: 'Restaurar apenas esta questão para responder novamente'
+              },
+                e(RotateCcwIcon, { className: 'w-3.5 h-3.5 shrink-0' }),
+                e('span', null, 'Refazer')
+              )
+            )
+          ),
+
+          e('div', { className: 'bg-slate-900 p-4 sm:p-6 md:p-10 rounded-b-2xl border border-slate-800 shadow-xl relative' },
+            e('div', { className: 'min-h-[360px] sm:min-h-[400px]' },
+              e('div', { className: 'flex flex-wrap items-center gap-2 sm:gap-3 mb-4 sm:mb-6' },
+                e('span', {
+                  className: 'px-3 py-1 rounded-full text-xs font-bold text-white shadow-sm',
+                  style: { backgroundColor: getAreaColor(currentQ.area) }
+                }, currentQ.area),
+                e('span', { className: 'text-slate-400 text-xs sm:text-sm font-medium' }, currentQ.subtheme),
+                currentQ.groupLabel ? e('span', { className: 'text-slate-500 text-xs sm:text-sm font-medium border-l border-slate-700 pl-2.5 sm:pl-3' }, currentQ.groupLabel) : null
+              ),
+              e('p', { className: 'text-base sm:text-lg text-slate-100 leading-relaxed mb-6 sm:mb-8 font-medium whitespace-pre-line' }, currentQ.text),
+              e('div', { className: 'space-y-2.5 sm:space-y-3' },
+                currentQ.options.map(function (opt) {
+                  var letter = opt.id;
+                  var isEliminated = !!eliminated[opt.id];
+                  var btnClass = 'relative w-full text-left p-3.5 sm:p-4 rounded-xl border transition-all flex items-start group ';
+
+                  if (currentQ.isAnnulled) {
+                    btnClass += 'border-slate-800 bg-slate-950 opacity-50 cursor-not-allowed';
+                  } else if (isConfirmed) {
+                    if (opt.isCorrect) btnClass += 'bg-emerald-950/40 border-emerald-500/80 text-emerald-200';
+                    else if (confirmedOptionId === opt.id) btnClass += 'bg-red-950/40 border-red-500/80 text-red-200';
+                    else btnClass += 'border-slate-800 opacity-40 bg-slate-950 text-slate-500';
+                  } else {
+                    if (isEliminated) btnClass += 'border-slate-800 bg-slate-950 text-slate-600';
+                    else if (tempOptionId === opt.id) btnClass += 'border-blue-500 bg-blue-950/30 text-blue-200 shadow-md';
+                    else btnClass += 'border-slate-800 bg-slate-800/40 hover:border-blue-500/50 hover:bg-slate-800 text-slate-300';
+                  }
+
+                  var badgeClass = 'shrink-0 w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center font-bold mr-3 sm:mr-4 text-xs sm:text-sm transition-colors ';
+                  if (isConfirmed && opt.isCorrect) badgeClass += 'bg-emerald-600 text-white';
+                  else if (isConfirmed && confirmedOptionId === opt.id) badgeClass += 'bg-red-600 text-white';
+                  else if (tempOptionId === opt.id) badgeClass += 'bg-blue-600 text-white';
+                  else badgeClass += 'bg-slate-700 text-slate-300';
+
+                  return e('button', {
+                    key: opt.id,
+                    disabled: isConfirmed || currentQ.isAnnulled,
+                    onClick: function () { if (!isEliminated) setTempOptionId(opt.id); },
+                    className: btnClass
+                  },
+                    e('div', { className: badgeClass }, letter),
+                    e('span', { className: 'flex-1 pt-0.5 sm:pt-1 text-sm sm:text-base ' + (isEliminated ? 'line-through opacity-50' : '') }, opt.text),
+                    (!isConfirmed && !currentQ.isAnnulled) ? e('div', {
+                      onClick: function (ev) { toggleEliminate(ev, opt.id); },
+                      className: 'shrink-0 ml-2 p-2 min-w-[36px] min-h-[36px] flex items-center justify-center rounded-full text-slate-400 hover:bg-slate-700 hover:text-slate-100',
+                      title: 'Riscar/Descartar alternativa'
+                    }, e(Scissors, { className: 'w-4 h-4' })) : null
+                  );
+                })
+              ),
+
+              e('div', { className: 'mt-6 sm:mt-8 pt-5 sm:pt-6 border-t border-slate-800 flex justify-between items-center' },
+                (!isConfirmed && !currentQ.isAnnulled) ? e('button', {
+                  onClick: handleConfirm,
+                  disabled: !tempOptionId,
+                  className: 'w-full sm:w-auto sm:ml-auto flex items-center justify-center bg-blue-600 text-white px-5 sm:px-6 py-3 min-h-[44px] rounded-xl font-bold hover:bg-blue-500 disabled:opacity-40 shadow-lg shadow-blue-900/30 text-sm sm:text-base'
+                }, e(Check, { className: 'w-5 h-5 mr-2' }), ' Confirmar Resposta')
+                : e('div', { className: 'w-full space-y-4' },
+                  e('div', { className: 'flex flex-col sm:flex-row sm:items-center justify-between bg-slate-950 p-4 rounded-xl border border-slate-800 gap-3' },
+                    e('div', { className: 'flex items-center' },
+                      currentQ.isAnnulled
+                        ? e('span', { className: 'flex items-center text-slate-400 font-bold text-sm sm:text-base' }, e(AlertCircle, { className: 'w-5 h-5 mr-2' }), ' Questão Anulada')
+                        : (confirmedOptObj && confirmedOptObj.isCorrect)
+                          ? e('span', { className: 'flex items-center text-emerald-400 font-bold text-sm sm:text-base' }, e(Check, { className: 'w-5 h-5 mr-2' }), ' Acertou!')
+                          : e('span', { className: 'flex items-center text-red-400 font-bold text-sm sm:text-base' }, e(XIcon, { className: 'w-5 h-5 mr-2' }), ' Errou.')
+                    ),
+                    e('div', { className: 'flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3' },
+                      e('button', {
+                        onClick: getAIExplanation,
+                        disabled: aiLoading,
+                        className: 'flex items-center justify-center bg-indigo-600 text-white px-4 py-2.5 min-h-[40px] rounded-xl font-medium hover:bg-indigo-500 text-xs sm:text-sm shadow-md disabled:opacity-70'
+                      }, e(Lightbulb, { className: 'w-4 h-4 mr-2' }), ' ', aiLoading ? 'Consultando Gemini...' : 'Explicar com IA'),
+                      e('button', {
+                        onClick: function () { jumpIndex(1); },
+                        disabled: currentIndex === currentQuestions.length - 1,
+                        className: 'flex items-center justify-center bg-blue-600 text-white px-4 py-2.5 min-h-[40px] rounded-xl font-medium hover:bg-blue-500 text-xs sm:text-sm shadow-md disabled:opacity-40'
+                      }, 'Seguinte >')
+                    )
+                  ),
+
+                  aiExplanation ? e('div', { className: 'bg-indigo-950/60 border border-indigo-900/60 p-4 sm:p-5 rounded-xl text-indigo-200 text-xs sm:text-sm leading-relaxed' },
+                    e('div', { className: 'flex items-center font-bold mb-2' },
+                      e(Lightbulb, { className: 'w-5 h-5 mr-2 text-indigo-400' }), ' Explicação Especializada (Gemini)'
+                    ),
+                    e('p', { className: 'whitespace-pre-line' }, aiExplanation)
+                  ) : null,
+
+                  e('div', { className: 'bg-slate-950 border border-slate-800 rounded-xl p-4' },
+                    e('h4', { className: 'text-xs sm:text-sm font-bold text-slate-300 mb-2 flex items-center' },
+                      e(FileText, { className: 'w-4 h-4 mr-2' }), ' Minhas Anotações Pessoais'
+                    ),
+                    e('textarea', {
+                      value: noteText,
+                      onChange: function (ev) { setNoteText(ev.target.value); },
+                      placeholder: 'Escreva suas anotações...',
+                      className: 'w-full min-h-[90px] p-3 text-xs sm:text-sm border border-slate-800 rounded-xl bg-slate-900 text-slate-200 outline-none'
+                    }),
+                    e('div', { className: 'flex justify-end mt-2' },
+                      e('button', {
+                        onClick: saveNote,
+                        className: 'flex items-center text-xs sm:text-sm font-medium text-blue-400 hover:text-blue-300 py-1 px-2'
+                      }, e(Save, { className: 'w-4 h-4 mr-1' }), ' Salvar Anotação')
+                    )
+                  )
+                )
+              )
+            )
+          )
+        );
+      }
+
+      function UploadView(props) {
+        var questions = props.questions;
+        var setQuestions = props.setQuestions;
+        var simQuestions = props.simQuestions;
+        var setSimQuestions = props.setSimQuestions;
+        var prescriptionsFlashcards = props.prescriptionsFlashcards || [];
+        var setPrescriptionsFlashcards = props.setPrescriptionsFlashcards;
+        var ankiFlashcards = props.ankiFlashcards || [];
+        var setAnkiFlashcards = props.setAnkiFlashcards;
+        var persistGlobalDb = props.persistGlobalDb;
+        var clearData = props.clearData;
+        var clearProgress = props.clearProgress;
+
+        var sBulk = useState(''); var bulkText = sBulk[0]; var setBulkText = sBulk[1];
+        var sAnkiText = useState(''); var ankiText = sAnkiText[0]; var setAnkiText = sAnkiText[1];
+        var sDeckName = useState('Baralho Geral'); var deckName = sDeckName[0]; var setDeckName = sDeckName[1];
+        var sYear = useState('2026'); var examYear = sYear[0]; var setExamYear = sYear[1];
+        var sSimName = useState('Simulado Integrado'); var simName = sSimName[0]; var setSimName = sSimName[1];
+        var sSimNum = useState('1'); var simNumber = sSimNum[0]; var setSimNumber = sSimNum[1];
+        var sErr = useState(''); var errorMsg = sErr[0]; var setErrorMsg = sErr[1];
+        var sOk = useState(''); var successMsg = sOk[0]; var setSuccessMsg = sOk[1];
+        var sSav = useState(false); var saving = sSav[0]; var setSaving = sSav[1];
+        var sDelY = useState('2026'); var deleteYear = sDelY[0]; var setDeleteYear = sDelY[1];
+        var sDelA = useState('Todas'); var deleteArea = sDelA[0]; var setDeleteArea = sDelA[1];
+
+        function handleAnkiFileUpload(ev) {
+          var file = ev && ev.target && ev.target.files && ev.target.files[0];
+          if (!file) return;
+          var reader = new FileReader();
+          reader.onload = function (loadEv) {
+            setAnkiText(String((loadEv && loadEv.target && loadEv.target.result) || ''));
+          };
+          reader.readAsText(file, 'UTF-8');
+        }
+
+        function handleImportFlashcards(targetType) {
+          setErrorMsg('');
+          setSuccessMsg('');
+          if (!ankiText.trim()) return;
+          setSaving(true);
+          try {
+            var defaultLabel = (deckName || '').trim() || (targetType === 'PRESCRICOES' ? 'Guia de Prescrições' : 'Anki');
+            var parsed = parseAnkiNotesText(ankiText, defaultLabel);
+            var nextPresc = targetType === 'PRESCRICOES' ? prescriptionsFlashcards.concat(parsed) : prescriptionsFlashcards;
+            var nextAnki = targetType === 'ANKI' ? ankiFlashcards.concat(parsed) : ankiFlashcards;
+
+            persistGlobalDb(questions, simQuestions, nextPresc, nextAnki)
+              .then(function () {
+                setPrescriptionsFlashcards(nextPresc);
+                setAnkiFlashcards(nextAnki);
+                setAnkiText('');
+                setSuccessMsg(
+                  parsed.length + ' flashcard(s) importado(s) para ' +
+                  (targetType === 'PRESCRICOES' ? 'Guia de Prescrições (Flashcards)' : 'Flashcards (anki)') + '.'
+                );
+              })
+              .catch(function (err) { setErrorMsg(err.message); })
+              .finally(function () { setSaving(false); });
+          } catch (err) {
+            setErrorMsg(err.message);
+            setSaving(false);
+          }
+        }
+
+        function parseQuestions(text, defaultExam, defaultYear, isSim, groupLabel) {
+          var rawLines = text.split('\n');
+          var lines = [];
+          var currentLine = '';
+
+          for (var i = 0; i < rawLines.length; i++) {
+            var line = rawLines[i].trim();
+            if (!line) continue;
+            if (!currentLine) {
+              currentLine = line;
+            } else {
+              var partsCount = currentLine.split('|').length;
+              if (partsCount < 9) {
+                currentLine += ' ' + line;
+              } else {
+                lines.push(currentLine);
+                currentLine = line;
+              }
+            }
+          }
+          if (currentLine) lines.push(currentLine);
+
+          return lines.map(function (line, index) {
+            var parts = line.split('|');
+            if (parts.length < 9) {
+              throw new Error('A linha ' + (index + 1) + ' não possui as 9 colunas exigidas (separadas por \'|\').');
+            }
+
+            var area = parts[0].trim();
+            var areaUpper = area.toUpperCase();
+            if (areaUpper.indexOf('FAMÍLIA') !== -1 || areaUpper.indexOf('FAMILIA') !== -1 || areaUpper === 'MFC' || areaUpper.indexOf('PREVENTIVA') !== -1) {
+              area = 'Medicina da Família e Comunidade';
+            } else if (areaUpper.indexOf('CIRURGIA') !== -1) {
+              area = 'Cirurgia Geral';
+            } else if (areaUpper.indexOf('GINECOLOGIA') !== -1 || areaUpper === 'GO' || areaUpper.indexOf('OBSTETR') !== -1) {
+              area = 'Ginecologia & Obstetrícia';
+            } else if (areaUpper.indexOf('CLÍNICA') !== -1 || areaUpper.indexOf('CLINICA') !== -1) {
+              area = 'Clínica Médica';
+            } else if (areaUpper.indexOf('PEDIATRIA') !== -1 || areaUpper === 'PED') {
+              area = 'Pediatria';
+            }
+
+            var subtheme = parts[1].trim();
+            var textContent = parts[2].trim();
+            var altA = parts[3].trim();
+            var altB = parts[4].trim();
+            var altC = parts[5].trim();
+            var altD = parts[6].trim();
+            var altE = parts[7].trim();
+
+            var gabarito = (parts[8] || '').trim();
+            var gabaritoFormatado = gabarito.toUpperCase();
+            var isAnnulled = gabaritoFormatado === 'ANULADA' || gabaritoFormatado === 'NULA' || gabaritoFormatado === '-' || gabaritoFormatado === '';
+
+            return {
+              id: 'q_' + (isSim ? 'sim' : 'uepa') + '_' + Date.now() + '_' + index,
+              exam: defaultExam,
+              year: parseInt(defaultYear, 10) || 2026,
+              groupLabel: groupLabel || String(defaultYear),
+              area: area,
+              subtheme: subtheme || 'Geral',
+              text: textContent,
+              isAnnulled: isAnnulled,
+              options: [
+                { id: 'A', text: altA, isCorrect: gabaritoFormatado === 'A' },
+                { id: 'B', text: altB, isCorrect: gabaritoFormatado === 'B' },
+                { id: 'C', text: altC, isCorrect: gabaritoFormatado === 'C' },
+                { id: 'D', text: altD, isCorrect: gabaritoFormatado === 'D' },
+                { id: 'E', text: altE, isCorrect: gabaritoFormatado === 'E' }
+              ]
+            };
+          });
+        }
+
+        function handleImportUepa() {
+          setErrorMsg('');
+          setSuccessMsg('');
+          if (!bulkText.trim()) return;
+          setSaving(true);
+          try {
+            var parsed = parseQuestions(bulkText, 'UEPA', examYear, false, String(examYear));
+            var nextQuestions = questions.concat(parsed);
+            persistGlobalDb(nextQuestions, simQuestions, prescriptionsFlashcards, ankiFlashcards)
+              .then(function () {
+                setQuestions(nextQuestions);
+                setBulkText('');
+                setSuccessMsg(parsed.length + ' questão(ões) salva(s) no banco global (UEPA).');
+              })
+              .catch(function (err) { setErrorMsg(err.message); })
+              .finally(function () { setSaving(false); });
+          } catch (err) {
+            setErrorMsg(err.message);
+            setSaving(false);
+          }
+        }
+
+        function handleImportSimulado() {
+          setErrorMsg('');
+          setSuccessMsg('');
+          if (!bulkText.trim()) return;
+          setSaving(true);
+          try {
+            var groupLabel = simName + ' #' + simNumber;
+            var parsed = parseQuestions(bulkText, simName, new Date().getFullYear(), true, groupLabel);
+            var nextSimQuestions = simQuestions.concat(parsed);
+            persistGlobalDb(questions, nextSimQuestions, prescriptionsFlashcards, ankiFlashcards)
+              .then(function () {
+                setSimQuestions(nextSimQuestions);
+                setBulkText('');
+                setSuccessMsg(parsed.length + ' questão(ões) salva(s) no banco global (Simulados).');
+              })
+              .catch(function (err) { setErrorMsg(err.message); })
+              .finally(function () { setSaving(false); });
+          } catch (err) {
+            setErrorMsg(err.message);
+            setSaving(false);
+          }
+        }
+
+        function handleFilteredDelete() {
+          setErrorMsg('');
+          setSuccessMsg('');
+          setSaving(true);
+          var targetYear = deleteYear.trim();
+          var filterFn = function (q) {
+            var matchYear = !targetYear || String(q.year) === targetYear || (q.groupLabel && q.groupLabel.indexOf(targetYear) !== -1);
+            var matchArea = deleteArea === 'Todas' || q.area === deleteArea;
+            return !(matchYear && matchArea);
+          };
+
+          var nextQuestions = questions.filter(filterFn);
+          var nextSimQuestions = simQuestions.filter(filterFn);
+          persistGlobalDb(nextQuestions, nextSimQuestions, prescriptionsFlashcards, ankiFlashcards)
+            .then(function () {
+              setQuestions(nextQuestions);
+              setSimQuestions(nextSimQuestions);
+              setSuccessMsg('Filtro aplicado e banco global atualizado.');
+            })
+            .catch(function (err) { setErrorMsg(err.message); })
+            .finally(function () { setSaving(false); });
+        }
+
+        return e('div', { className: 'max-w-3xl mx-auto space-y-4 sm:space-y-6' },
+          e('div', { className: 'bg-slate-900 p-4 sm:p-8 rounded-2xl border border-slate-800 shadow-xl' },
+            e('div', { className: 'flex items-center mb-5 sm:mb-6' },
+              e('div', { className: 'bg-indigo-600/20 p-2.5 sm:p-3 rounded-2xl mr-3 sm:mr-4 border border-indigo-500/30 shrink-0' },
+                e(Upload, { className: 'w-5 h-5 sm:w-6 sm:h-6 text-indigo-400' })
+              ),
+              e('div', null,
+                e('h2', { className: 'text-xl sm:text-2xl font-bold text-white' }, 'Banco de Dados Base (Global e Aberto)'),
+                e('p', { className: 'text-slate-400 text-xs sm:text-sm mt-1' },
+                  'Qualquer usuário pode importar questões livremente. Tudo fica salvo imediatamente na nuvem para todos.'
+                )
+              )
+            ),
+            e('div', { className: 'bg-slate-950 border border-slate-800 rounded-xl p-4 sm:p-6 mb-5 sm:mb-6' },
+              e('p', { className: 'text-xs sm:text-sm font-medium text-slate-300 mb-2' }, 'Padrão Obrigatório (9 Colunas separadas por Pipe |):'),
+              e('code', { className: 'block bg-slate-900 p-3 rounded-lg text-slate-300 text-[11px] sm:text-xs font-mono overflow-x-auto border border-slate-800' },
+                'Área | Subtema | Enunciado da questão | Alt A | Alt B | Alt C | Alt D | Alt E | Gabarito (A/B/C/D/E ou Anulada)'
+              )
+            ),
+            e('textarea', {
+              className: 'w-full h-44 sm:h-52 p-3.5 sm:p-4 border border-slate-800 rounded-xl font-mono text-xs sm:text-sm bg-slate-950 text-slate-200 outline-none mb-5 sm:mb-6 resize-y',
+              placeholder: 'Cole as questões usando | como separador...',
+              value: bulkText,
+              onChange: function (ev) { setBulkText(ev.target.value); }
+            }),
+            errorMsg ? e('div', { className: 'mb-5 sm:mb-6 p-3 bg-red-950/60 border border-red-900 text-red-300 text-xs sm:text-sm rounded-xl flex items-center' },
+              e(AlertCircle, { className: 'w-4 h-4 mr-2 shrink-0' }), ' ', errorMsg
+            ) : null,
+            successMsg ? e('div', { className: 'mb-5 sm:mb-6 p-3 bg-emerald-950/60 border border-emerald-900 text-emerald-300 text-xs sm:text-sm rounded-xl flex items-center' },
+              e(Check, { className: 'w-4 h-4 mr-2 shrink-0' }), ' ', successMsg
+            ) : null,
+            e('div', { className: 'grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6 pt-4 border-t border-slate-800' },
+              e('div', { className: 'bg-slate-950 p-4 sm:p-5 rounded-xl border border-slate-800 flex flex-col justify-between' },
+                e('div', null,
+                  e('h3', { className: 'font-bold text-white mb-3 flex items-center text-xs sm:text-sm' },
+                    e(Archive, { className: 'w-4 h-4 mr-2 text-blue-400' }), ' Destino: UEPA PROVAS (Base)'
+                  ),
+                  e('div', { className: 'mb-4' },
+                    e('label', { className: 'block text-xs font-medium text-slate-400 mb-1' }, 'Ano da Prova UEPA'),
+                    e('input', {
+                      type: 'number',
+                      value: examYear,
+                      onChange: function (ev) { setExamYear(ev.target.value); },
+                      className: 'w-full p-2.5 bg-slate-900 border border-slate-800 rounded-lg text-sm text-slate-200 outline-none'
+                    })
+                  )
+                ),
+                e('button', {
+                  disabled: saving,
+                  onClick: handleImportUepa,
+                  className: 'w-full bg-blue-600 text-white font-bold py-2.5 min-h-[42px] rounded-xl hover:bg-blue-500 text-xs sm:text-sm disabled:opacity-50'
+                }, saving ? 'Salvando...' : 'Importar para Banco Base UEPA')
+              ),
+              e('div', { className: 'bg-slate-950 p-4 sm:p-5 rounded-xl border border-slate-800 flex flex-col justify-between' },
+                e('div', null,
+                  e('h3', { className: 'font-bold text-white mb-3 flex items-center text-xs sm:text-sm' },
+                    e(BookOpen, { className: 'w-4 h-4 mr-2 text-indigo-400' }), ' Destino: Simulados (Base)'
+                  ),
+                  e('div', { className: 'grid grid-cols-2 gap-2 mb-4' },
+                    e('div', null,
+                      e('label', { className: 'block text-xs font-medium text-slate-400 mb-1' }, 'Nome'),
+                      e('input', {
+                        type: 'text',
+                        value: simName,
+                        onChange: function (ev) { setSimName(ev.target.value); },
+                        className: 'w-full p-2.5 bg-slate-900 border border-slate-800 rounded-lg text-sm text-slate-200 outline-none'
+                      })
+                    ),
+                    e('div', null,
+                      e('label', { className: 'block text-xs font-medium text-slate-400 mb-1' }, 'Número'),
+                      e('input', {
+                        type: 'text',
+                        value: simNumber,
+                        onChange: function (ev) { setSimNumber(ev.target.value); },
+                        className: 'w-full p-2.5 bg-slate-900 border border-slate-800 rounded-lg text-sm text-slate-200 outline-none'
+                      })
+                    )
+                  )
+                ),
+                e('button', {
+                  disabled: saving,
+                  onClick: handleImportSimulado,
+                  className: 'w-full bg-indigo-600 text-white font-bold py-2.5 min-h-[42px] rounded-xl hover:bg-indigo-500 text-xs sm:text-sm disabled:opacity-50'
+                }, saving ? 'Salvando...' : 'Importar para Banco Base Simulados')
+              )
+            )
+          ),
+
+          e('div', { className: 'bg-slate-900 p-4 sm:p-6 rounded-2xl border border-slate-800 shadow-xl' },
+            e('div', { className: 'flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3' },
+              e('div', null,
+                e('h3', { className: 'text-base sm:text-lg font-bold text-white flex items-center gap-2' },
+                  e(LayersIcon, { className: 'w-5 h-5 text-purple-400 shrink-0' }),
+                  'Importar Flashcards (.txt do Anki)'
+                ),
+                e('p', { className: 'text-xs sm:text-sm text-slate-400 mt-1' },
+                  'Aceita arquivo .txt ou texto colado separado por TAB, ponto e vírgula (;) ou | (Frente;Verso;Tema/Tag).'
+                )
+              ),
+              e('label', {
+                className: 'inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 cursor-pointer shrink-0'
+              },
+                e(Upload, { className: 'w-3.5 h-3.5' }),
+                e('span', null, 'Escolher .txt'),
+                e('input', {
+                  type: 'file',
+                  accept: '.txt,text/plain',
+                  onChange: handleAnkiFileUpload,
+                  className: 'hidden'
+                })
+              )
+            ),
+
+            e('div', { className: 'mb-3' },
+              e('label', { className: 'block text-xs font-medium text-slate-400 mb-1' }, 'Tema / Baralho padrão (se não vier na 3ª coluna)'),
+              e('input', {
+                type: 'text',
+                value: deckName,
+                onChange: function (ev) { setDeckName(ev.target.value); },
+                placeholder: 'Ex: Pediatria / Prescrições',
+                className: 'w-full p-2.5 bg-slate-950 border border-slate-800 rounded-xl text-xs sm:text-sm text-slate-200 outline-none'
+              })
+            ),
+
+            e('textarea', {
+              className: 'w-full h-36 p-3.5 border border-slate-800 rounded-xl font-mono text-xs sm:text-sm bg-slate-950 text-slate-200 outline-none mb-4 resize-y',
+              placeholder: 'Cole aqui as notas exportadas do Anki (ex: Frente;Verso;Tema ou Frente\tVerso)...',
+              value: ankiText,
+              onChange: function (ev) { setAnkiText(ev.target.value); }
+            }),
+
+            e('div', { className: 'grid grid-cols-1 sm:grid-cols-2 gap-3' },
+              e('button', {
+                type: 'button',
+                disabled: saving,
+                onClick: function () { handleImportFlashcards('PRESCRICOES'); },
+                className: 'w-full bg-purple-600 hover:bg-purple-500 text-white font-bold py-2.5 min-h-[42px] rounded-xl text-xs sm:text-sm disabled:opacity-50'
+              }, saving ? 'Salvando...' : 'Importar p/ Guia de Prescrições (Flashcards)'),
+              e('button', {
+                type: 'button',
+                disabled: saving,
+                onClick: function () { handleImportFlashcards('ANKI'); },
+                className: 'w-full bg-orange-600 hover:bg-orange-500 text-white font-bold py-2.5 min-h-[42px] rounded-xl text-xs sm:text-sm disabled:opacity-50'
+              }, saving ? 'Salvando...' : 'Importar p/ Flashcards (anki)')
+            )
+          ),
+
+          e('div', { className: 'bg-slate-900 p-4 sm:p-6 rounded-2xl border border-slate-800 shadow-xl mt-6 sm:mt-8' },
+            e('h3', { className: 'text-base sm:text-lg font-bold text-slate-200 mb-2' }, 'Exclusão de Questões do Banco Base'),
+            e('p', { className: 'text-slate-400 text-xs sm:text-sm mb-5 sm:mb-6' },
+              'Selecione o ano e a grande área desejada para remover itens do banco global compartilhado.'
+            ),
+            e('div', { className: 'grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6 mb-5 sm:mb-6' },
+              e('div', null,
+                e('label', { className: 'block text-xs font-medium text-slate-400 mb-1.5' }, 'Ano / Prova (Ex: 2026)'),
+                e('input', {
+                  type: 'text',
+                  value: deleteYear,
+                  onChange: function (ev) { setDeleteYear(ev.target.value); },
+                  className: 'w-full p-3 bg-slate-950 border border-slate-800 rounded-xl text-sm text-slate-200 outline-none'
+                })
+              ),
+              e('div', null,
+                e('label', { className: 'block text-xs font-medium text-slate-400 mb-1.5' }, 'Grande Área'),
+                e('select', {
+                  value: deleteArea,
+                  onChange: function (ev) { setDeleteArea(ev.target.value); },
+                  className: 'w-full p-3 bg-slate-950 border border-slate-800 rounded-xl text-sm text-slate-200 outline-none'
+                },
+                  [e('option', { key: 'Todas', value: 'Todas' }, 'Todas as Grandes Áreas')].concat(
+                    AREAS.map(function (a) { return e('option', { key: a, value: a }, a); })
+                  )
+                )
+              )
+            ),
+            e('div', { className: 'mb-5 sm:mb-6' },
+              e('button', {
+                disabled: saving,
+                onClick: handleFilteredDelete,
+                className: 'w-full bg-rose-600 text-white font-bold py-3 min-h-[44px] px-4 rounded-xl hover:bg-rose-500 transition-colors shadow-lg shadow-rose-900/30 text-xs sm:text-sm disabled:opacity-50'
+              }, 'Apagar Questões do Banco Base Correspondentes aos Filtros')
+            ),
+            e('div', { className: 'flex flex-col sm:flex-row gap-3 sm:gap-4 pt-4 border-t border-slate-800' },
+              e('button', {
+                onClick: clearProgress,
+                className: 'flex-1 bg-slate-800 border border-slate-700 text-red-400 font-bold py-3 min-h-[44px] px-4 rounded-xl hover:bg-slate-700 text-xs sm:text-sm'
+              }, 'Zerar Meu Progresso Pessoal'),
+              e('button', {
+                onClick: clearData,
+                className: 'flex-1 bg-red-600 text-white font-bold py-3 min-h-[44px] px-4 rounded-xl hover:bg-red-500 text-xs sm:text-sm shadow-lg shadow-red-900/30'
+              }, 'Apagar Todo o Banco Global')
+            )
+          )
+        );
+      }
+
+      ReactDOM.createRoot(document.getElementById('root')).render(e(App));
+    })();
+  </script>
+</body>
+</html>
